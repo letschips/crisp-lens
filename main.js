@@ -4,7 +4,19 @@
    关联与动作（加入 Crisp Tempo）。插件从不移动文件：归位交给 `anks route fix`。
    ========================================================================== */
 
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Modal, TFile, Platform, setIcon } = require("obsidian");
+const obsidian = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Modal, TFile, Platform, setIcon } = obsidian;
+
+// 界面语言跟随 Obsidian：中文（含繁体）显示中文，其他语言显示英文；读不到（测试）时用中文。
+const UI_ZH = (() => {
+  try {
+    if (typeof obsidian.getLanguage === "function") return /^zh\b/i.test(obsidian.getLanguage() || "en");
+    return /^zh\b/i.test(window.localStorage.getItem("language") || "en");
+  } catch (_) {
+    return true;
+  }
+})();
+const t = (zh, en) => (UI_ZH ? zh : en);
 
 let execFile = null;
 try {
@@ -25,14 +37,14 @@ const TEMPO_PLUGIN_ID = "crisp-tempo";
 // 契约 domains 里只有 status 是生命周期；其余（*_type、platform、audience、publication_status）是分类或发布事实，只读。
 const PROGRESS_FIELDS = new Set(["status"]);
 const STATUS_LABEL = {
-  correct: "已归位",
-  misplaced: "待归位",
-  unroutable: "无法路由",
-  review: "待复核",
-  ignored: "不参与路由",
-  delegated: "交给 CLI 判断",
-  draft: "收件箱草稿",
-  normalize: "待规范",
+  correct: t("已归位", "In place"),
+  misplaced: t("待归位", "Needs moving"),
+  unroutable: t("无法路由", "Unroutable"),
+  review: t("待复核", "Needs review"),
+  ignored: t("不参与路由", "Not routed"),
+  delegated: t("交给 CLI 判断", "Left to the CLI"),
+  draft: t("收件箱草稿", "Inbox draft"),
+  normalize: t("待规范", "Needs normalizing"),
 };
 
 /* ---------------- 纯逻辑（导出供测试） ---------------- */
@@ -85,25 +97,25 @@ function renderTarget(template, values) {
  *  Core, assets and redirects are delegated to the CLI; `route scan` stays authoritative. */
 function previewRoute(path, fm, contract) {
   fm = fm || {};
-  if (!contract) return { status: "delegated", reason: "缺少路由契约" };
-  if (isIgnored(path, contract)) return { status: "ignored", reason: "命中忽略设置" };
+  if (!contract) return { status: "delegated", reason: t("缺少路由契约", "Route contract missing") };
+  if (isIgnored(path, contract)) return { status: "ignored", reason: t("命中忽略设置", "Matched an ignore setting") };
   if (path.startsWith("Core/System/") || /^Topics\/[^/]+\/system\//.test(path) || path.startsWith("Sidecar/")) {
-    return { status: "ignored", reason: "系统文件" };
+    return { status: "ignored", reason: t("系统文件", "System file") };
   }
   const topic = deriveTopic(path, fm);
   const flag = str(fm.routing_status).toLowerCase();
   const conf = fm.routing_confidence === undefined || fm.routing_confidence === null ? null : Number(fm.routing_confidence);
   const threshold = contract.safety?.review_below_confidence ?? 0.92;
   if (["needs-review", "needs-classification", "to-organize"].includes(flag) || (conf !== null && !Number.isNaN(conf) && conf < threshold)) {
-    return { status: "review", topic, reason: `标记为待复核（置信度 ${conf ?? 0}）` };
+    return { status: "review", topic, reason: t(`标记为待复核（置信度 ${conf ?? 0}）`, `Marked for review (confidence ${conf ?? 0})`) };
   }
   if (str(fm.scope).toLowerCase() === "core" || fm.core_kind || path.startsWith("Core/")) {
-    return { status: "delegated", topic, reason: "Core 对象走晋升流程" };
+    return { status: "delegated", topic, reason: t("Core 对象走晋升流程", "Core objects go through promotion") };
   }
-  if (!path.toLowerCase().endsWith(".md")) return { status: "delegated", topic, reason: "附件由 CLI 按扩展名路由" };
-  if (!str(fm.type)) return { status: "unroutable", topic, reason: "缺少 type", missing: ["type"] };
-  if (!topic) return { status: "unroutable", reason: "缺少 topic，且不在 Topics/<topic> 下", missing: ["topic"] };
-  if (str(fm.type) === "redirect") return { status: "delegated", topic, reason: "redirect 留在原位" };
+  if (!path.toLowerCase().endsWith(".md")) return { status: "delegated", topic, reason: t("附件由 CLI 按扩展名路由", "The CLI routes attachments by extension") };
+  if (!str(fm.type)) return { status: "unroutable", topic, reason: t("缺少 type", "Missing type"), missing: ["type"] };
+  if (!topic) return { status: "unroutable", reason: t("缺少 topic，且不在 Topics/<topic> 下", "Missing topic, and not under Topics/<topic>"), missing: ["topic"] };
+  if (str(fm.type) === "redirect") return { status: "delegated", topic, reason: t("redirect 留在原位", "Redirects stay in place") };
 
   const values = { ...fm, topic };
   for (const rule of contract.rules) {
@@ -112,13 +124,15 @@ function previewRoute(path, fm, contract) {
     if (!rendered.target) {
       return {
         status: "unroutable", topic, rule: rule.name, missing: rendered.missing,
-        reason: rendered.unsafe ? `字段 ${rendered.unsafe} 的值不能用作目录名` : `缺少字段：${rendered.missing.join("、")}`,
+        reason: rendered.unsafe
+          ? t(`字段 ${rendered.unsafe} 的值不能用作目录名`, `The value of ${rendered.unsafe} can't be used as a folder name`)
+          : t(`缺少字段：${rendered.missing.join("、")}`, `Missing fields: ${rendered.missing.join(", ")}`),
       };
     }
     const current = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     return { status: current === rendered.target ? "correct" : "misplaced", topic, rule: rule.name, target: rendered.target };
   }
-  return { status: "unroutable", topic, reason: "字段组合没有命中任何路由规则" };
+  return { status: "unroutable", topic, reason: t("字段组合没有命中任何路由规则", "No routing rule matches these fields") };
 }
 
 function fieldDomains(type, contract) {
@@ -187,7 +201,7 @@ function fnv1a(text) {
 /** Tempo 的 createTaskFromSource 按 sourceId 去重：同一天同一篇同一标题重复提交只建一次。 */
 function buildTempoTask({ title, path, day }) {
   const clean = str(title).replace(/\s+/g, " ");
-  if (!clean) throw new Error("行动不能为空");
+  if (!clean) throw new Error(t("行动不能为空", "The action can't be empty"));
   return { sourceId: `crisp-lens:${fnv1a(`${day}|${path}|${clean}`)}`, title: clean, notePath: path };
 }
 
@@ -201,10 +215,10 @@ function safeFileName(title) {
 
 function buildQuestionNote({ title, topic, fromId, fromLink, contract, now = new Date() }) {
   const clean = str(title);
-  if (!clean) throw new Error("问题标题不能为空");
+  if (!clean) throw new Error(t("问题标题不能为空", "The question title can't be empty"));
   const rule = (contract?.rules || []).find((r) => r.name === "question-backlog");
   const folder = rule ? renderTarget(rule.target, { topic }).target : null;
-  if (!folder) throw new Error("契约里找不到 question-backlog 规则，无法确定目录");
+  if (!folder) throw new Error(t("契约里找不到 question-backlog 规则，无法确定目录", "No question-backlog rule in the contract, so the folder is unknown"));
   const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const id = `QST-${date.replace(/-/g, "")}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const lines = [
@@ -255,7 +269,7 @@ class TitleModal extends Modal {
     contentEl.createEl("h3", { text: this.heading });
     const input = contentEl.createEl("input", { cls: "crisp-lens-input", attr: { type: "text", placeholder: this.placeholder } });
     const row = contentEl.createDiv({ cls: "crisp-lens-modal-row" });
-    const ok = row.createEl("button", { cls: "mod-cta", text: "确定" });
+    const ok = row.createEl("button", { cls: "mod-cta", text: t("确定", "OK") });
     const submit = async () => {
       const value = str(input.value);
       if (!value) return;
@@ -293,7 +307,7 @@ class LensView extends ItemView {
     const plugin = this.plugin;
     const file = plugin.currentFile();
     if (!file) {
-      root.createDiv({ cls: "crisp-lens-empty", text: "打开一篇笔记后显示它的对象信息" });
+      root.createDiv({ cls: "crisp-lens-empty", text: t("打开一篇笔记后显示它的对象信息", "Open a note to see its object details") });
       this.renderFooter(root);
       return;
     }
@@ -323,17 +337,17 @@ class LensView extends ItemView {
       btn.addEventListener("click", handler);
       return btn;
     };
-    tool("fingerprint", "复制 ID", () => plugin.copy(id, "已复制 ID"), !id);
-    tool("link", "复制内链", () => plugin.copy(`[[${file.basename}]]`, "已复制内链"));
-    tool("circle-help", "新建关联问题", () => plugin.promptQuestion(file, fm, topic), !topic || !plugin.contract);
-    tool("list-plus", "加入 Tempo", () => plugin.promptTempo(file), !plugin.tempoAvailable());
+    tool("fingerprint", t("复制 ID", "Copy ID"), () => plugin.copy(id, t("已复制 ID", "ID copied")), !id);
+    tool("link", t("复制内链", "Copy link"), () => plugin.copy(`[[${file.basename}]]`, t("已复制内链", "Link copied")));
+    tool("circle-help", t("新建关联问题", "New related question"), () => plugin.promptQuestion(file, fm, topic), !topic || !plugin.contract);
+    tool("list-plus", t("加入 Tempo", "Add to Tempo"), () => plugin.promptTempo(file), !plugin.tempoAvailable());
 
     const meta = head.createDiv({ cls: "crisp-lens-meta" });
-    meta.createSpan({ cls: "crisp-lens-chip", text: str(fm.type) || "无 type" });
+    meta.createSpan({ cls: "crisp-lens-chip", text: str(fm.type) || t("无 type", "No type") });
     if (topic) meta.createSpan({ cls: "crisp-lens-chip", text: topic });
     if (id) {
-      const idChip = meta.createSpan({ cls: "crisp-lens-chip is-id", text: id, attr: { "aria-label": "点击复制", "data-tooltip-position": "top" } });
-      idChip.addEventListener("click", () => plugin.copy(id, "已复制 ID"));
+      const idChip = meta.createSpan({ cls: "crisp-lens-chip is-id", text: id, attr: { "aria-label": t("点击复制", "Click to copy"), "data-tooltip-position": "top" } });
+      idChip.addEventListener("click", () => plugin.copy(id, t("已复制 ID", "ID copied")));
     }
   }
 
@@ -345,18 +359,18 @@ class LensView extends ItemView {
     if (route.rule) label.setAttribute("aria-label", route.rule);
     if (status === "misplaced") section.createDiv({ cls: "crisp-lens-target", text: `→ ${route.target}` });
     const reason = {
-      draft: "没有 frontmatter，留在收件箱",
-      normalize: "route fix 会先补 type / topic 再归位",
+      draft: t("没有 frontmatter，留在收件箱", "No frontmatter, so it stays in the inbox"),
+      normalize: t("route fix 会先补 type / topic 再归位", "route fix will fill in type / topic, then move it"),
     }[capture] || (status === "misplaced" ? "" : route.reason);
     if (reason) section.createDiv({ cls: "crisp-lens-muted", text: reason });
     if (status !== "misplaced" && status !== "normalize") return;
     if (this.plugin.launchpadBridgeOn()) {
-      section.createDiv({ cls: "crisp-lens-muted", text: "Launchpad 事件桥已开启，会自动归位" });
+      section.createDiv({ cls: "crisp-lens-muted", text: t("Launchpad 事件桥已开启，会自动归位", "The Launchpad event bridge is on and will move it automatically") });
       return;
     }
-    const btn = section.createEl("button", { cls: "crisp-lens-btn", text: "交给 route fix 归位" });
+    const btn = section.createEl("button", { cls: "crisp-lens-btn", text: t("交给 route fix 归位", "Move with route fix") });
     btn.disabled = !this.plugin.canRunAnks();
-    if (btn.disabled) btn.setAttribute("aria-label", "仅桌面端可运行 ANKS CLI");
+    if (btn.disabled) btn.setAttribute("aria-label", t("仅桌面端可运行 ANKS CLI", "The ANKS CLI runs on desktop only"));
     btn.addEventListener("click", () => this.plugin.routeFix());
   }
 
@@ -373,7 +387,7 @@ class LensView extends ItemView {
       const raw = str(fm[field]);
       const current = raw.toLowerCase();
       const known = domains[field].some((value) => String(value).toLowerCase() === current);
-      if (raw && !known) values.createSpan({ cls: "crisp-lens-chip is-outside", text: raw, attr: { "aria-label": "不在契约取值里", "data-tooltip-position": "top" } });
+      if (raw && !known) values.createSpan({ cls: "crisp-lens-chip is-outside", text: raw, attr: { "aria-label": t("不在契约取值里", "Not a contract value"), "data-tooltip-position": "top" } });
       for (const value of domains[field]) {
         const active = current === String(value).toLowerCase();
         const chip = values.createEl("button", { cls: `crisp-lens-value${active ? " is-active" : ""}`, text: value });
@@ -395,12 +409,12 @@ class LensView extends ItemView {
     for (const ref of rel.outgoing) {
       const row = section.createDiv({ cls: `crisp-lens-rel${ref.path ? "" : " is-missing"}` });
       row.createSpan({ cls: "crisp-lens-rel-field", text: ref.field });
-      const link = row.createSpan({ cls: "crisp-lens-rel-link", text: ref.path ? name(ref.path) : `${ref.id}（未找到）` });
+      const link = row.createSpan({ cls: "crisp-lens-rel-link", text: ref.path ? name(ref.path) : t(`${ref.id}（未找到）`, `${ref.id} (not found)`) });
       link.setAttribute("aria-label", ref.id);
       if (ref.path) link.addEventListener("click", () => this.plugin.openPath(ref.path));
     }
     if (rel.incoming.length) {
-      section.createDiv({ cls: "crisp-lens-subtitle", text: `被引用 ${rel.incoming.length}` });
+      section.createDiv({ cls: "crisp-lens-subtitle", text: t(`被引用 ${rel.incoming.length}`, `Referenced by ${rel.incoming.length}`) });
       for (const ref of rel.incoming) {
         const row = section.createDiv({ cls: "crisp-lens-rel is-incoming" });
         row.createSpan({ cls: "crisp-lens-rel-field", text: ref.field });
@@ -414,14 +428,18 @@ class LensView extends ItemView {
     const fresh = this.plugin.freshness;
     if (fresh === "fresh") return;
     const footer = root.createDiv({ cls: "crisp-lens-footer" });
-    const label = { stale: "契约已过期", unknown: "契约未校验", missing: "缺少路由契约" }[fresh];
+    const label = {
+      stale: t("契约已过期", "Contract out of date"),
+      unknown: t("契约未校验", "Contract not verified"),
+      missing: t("缺少路由契约", "Route contract missing"),
+    }[fresh];
     footer.createSpan({
       cls: `crisp-lens-chip${fresh === "unknown" ? "" : " is-warning"}`,
       text: label,
-      attr: { "aria-label": "运行 anks snapshot build 重新生成", "data-tooltip-position": "top" },
+      attr: { "aria-label": t("运行 anks snapshot build 重新生成", "Run anks snapshot build to regenerate it"), "data-tooltip-position": "top" },
     });
     if (this.plugin.canRunAnks()) {
-      const refresh = footer.createEl("button", { cls: "crisp-lens-link-btn", text: "刷新契约" });
+      const refresh = footer.createEl("button", { cls: "crisp-lens-link-btn", text: t("刷新契约", "Refresh contract") });
       refresh.addEventListener("click", () => this.plugin.refreshContract());
     }
   }
@@ -438,9 +456,9 @@ class CrispLensPlugin extends Plugin {
     this.renderTimer = null;
 
     this.registerView(VIEW_TYPE, (leaf) => new LensView(leaf, this));
-    this.addRibbonIcon("scan-eye", "打开 Crisp Lens", () => this.activateView());
-    this.addCommand({ id: "open", name: "打开当前页对象面板", callback: () => this.activateView() });
-    this.addCommand({ id: "refresh-contract", name: "刷新路由契约", callback: () => this.refreshContract() });
+    this.addRibbonIcon("scan-eye", t("打开 Crisp Lens", "Open Crisp Lens"), () => this.activateView());
+    this.addCommand({ id: "open", name: t("打开当前页对象面板", "Open the object panel for the current note"), callback: () => this.activateView() });
+    this.addCommand({ id: "refresh-contract", name: t("刷新路由契约", "Refresh the route contract"), callback: () => this.refreshContract() });
     this.addSettingTab(new LensSettingTab(this.app, this));
 
     this.registerEvent(this.app.workspace.on("file-open", () => this.scheduleRender()));
@@ -544,7 +562,7 @@ class CrispLensPlugin extends Plugin {
   }
 
   runAnks(args) {
-    if (!this.canRunAnks()) return Promise.reject(new Error("仅桌面端可运行 ANKS CLI"));
+    if (!this.canRunAnks()) return Promise.reject(new Error(t("仅桌面端可运行 ANKS CLI", "The ANKS CLI runs on desktop only")));
     const env = typeof process !== "undefined" ? process.env || {} : {};
     const PATH = ["/opt/homebrew/bin", "/usr/local/bin", env.HOME ? `${env.HOME}/.local/bin` : "", env.PATH].filter(Boolean).join(":");
     return new Promise((resolve, reject) => {
@@ -564,9 +582,9 @@ class CrispLensPlugin extends Plugin {
     try {
       const out = await this.runAnks(["route", "fix", "--min-confidence", "1"]);
       const moved = (String(out).match(/^\s*(?:MOVED|\[MOVED\])/gim) || []).length;
-      new Notice(moved ? `Crisp Lens：已归位 ${moved} 个文件` : "Crisp Lens：route fix 已运行");
+      new Notice(moved ? t(`Crisp Lens：已归位 ${moved} 个文件`, `Crisp Lens: moved ${moved} file(s)`) : t("Crisp Lens：route fix 已运行", "Crisp Lens: route fix ran"));
     } catch (error) {
-      new Notice(`Crisp Lens：route fix 失败：${error.message}`, 8000);
+      new Notice(t(`Crisp Lens：route fix 失败：${error.message}`, `Crisp Lens: route fix failed: ${error.message}`), 8000);
     }
   }
 
@@ -574,9 +592,9 @@ class CrispLensPlugin extends Plugin {
     try {
       await this.runAnks(["snapshot", "build", "--only", "route-contract"]);
       await this.reloadSnapshots();
-      new Notice("Crisp Lens：路由契约已刷新");
+      new Notice(t("Crisp Lens：路由契约已刷新", "Crisp Lens: route contract refreshed"));
     } catch (error) {
-      new Notice(`Crisp Lens：刷新契约失败：${error.message}`, 8000);
+      new Notice(t(`Crisp Lens：刷新契约失败：${error.message}`, `Crisp Lens: couldn't refresh the contract: ${error.message}`), 8000);
     }
   }
 
@@ -584,13 +602,13 @@ class CrispLensPlugin extends Plugin {
     await this.app.fileManager.processFrontMatter(file, (fm) => {
       fm[field] = value;
     });
-    new Notice(`Crisp Lens：${field} → ${value}`);
+    new Notice(t(`Crisp Lens：${field} → ${value}`, `Crisp Lens: ${field} → ${value}`));
   }
 
   async copy(text, message) {
     if (!text) return;
     await navigator.clipboard.writeText(text);
-    new Notice(`Crisp Lens：${message}`);
+    new Notice(t(`Crisp Lens：${message}`, `Crisp Lens: ${message}`));
   }
 
   async openPath(path) {
@@ -599,7 +617,7 @@ class CrispLensPlugin extends Plugin {
   }
 
   promptQuestion(file, fm, topic) {
-    new TitleModal(this.app, "新建关联问题", "这篇引出的问题是……", async (title) => {
+    new TitleModal(this.app, t("新建关联问题", "New related question"), t("这篇引出的问题是……", "The question this note raises…"), async (title) => {
       try {
         const note = buildQuestionNote({
           title, topic, fromId: toIdList(fm.id)[0], fromLink: file.basename, contract: this.contract,
@@ -608,10 +626,10 @@ class CrispLensPlugin extends Plugin {
         let path = `${note.folder}/${note.fileName}`;
         for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) path = `${note.folder}/${note.fileName.replace(/\.md$/, "")} ${n}.md`;
         const created = await this.app.vault.create(path, note.content);
-        new Notice(`Crisp Lens：已新建问题 ${note.id}`);
+        new Notice(t(`Crisp Lens：已新建问题 ${note.id}`, `Crisp Lens: created question ${note.id}`));
         await this.app.workspace.getLeaf(false).openFile(created);
       } catch (error) {
-        new Notice(`Crisp Lens：${error.message}`, 8000);
+        new Notice(t(`Crisp Lens：${error.message}`, `Crisp Lens: ${error.message}`), 8000);
       }
     }).open();
   }
@@ -627,19 +645,19 @@ class CrispLensPlugin extends Plugin {
   }
 
   promptTempo(file) {
-    new TitleModal(this.app, "加入 Tempo", "下一步要做什么", async (title) => {
+    new TitleModal(this.app, t("加入 Tempo", "Add to Tempo"), t("下一步要做什么", "What's the next action?"), async (title) => {
       const tempo = this.tempoApi();
       if (!tempo) {
-        new Notice("Crisp Lens：请先启用 Crisp Tempo", 8000);
+        new Notice(t("Crisp Lens：请先启用 Crisp Tempo", "Crisp Lens: enable Crisp Tempo first"), 8000);
         return;
       }
       try {
         const now = new Date();
         const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
         await tempo.createTaskFromSource(buildTempoTask({ title, path: file.path, day }));
-        new Notice("Crisp Lens：已加入 Tempo");
+        new Notice(t("Crisp Lens：已加入 Tempo", "Crisp Lens: added to Tempo"));
       } catch (error) {
-        new Notice(`Crisp Lens：${error.message}`, 8000);
+        new Notice(t(`Crisp Lens：${error.message}`, `Crisp Lens: ${error.message}`), 8000);
       }
     }).open();
   }
@@ -671,8 +689,8 @@ class LensSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     new Setting(containerEl)
-      .setName("关联字段")
-      .setDesc("frontmatter 里存放其他对象 ID 的字段，逗号分隔")
+      .setName(t("关联字段", "Relation fields"))
+      .setDesc(t("frontmatter 里存放其他对象 ID 的字段，逗号分隔", "Frontmatter fields that hold other object IDs, comma-separated"))
       .addText((text) => text
         .setValue(this.plugin.settings.relationFields)
         .onChange(async (value) => {

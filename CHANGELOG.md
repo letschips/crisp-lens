@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 — 2026-12-02
+
+- 新增：英文界面。Obsidian 设为中文以外的语言时，插件自动显示英文。
+
 ## 0.2.0 — 2026-11-03
 
 - 「加入 Now」改为「加入 Tempo」：通过 Crisp Tempo 的 `createTaskFromSource` 新建任务并带上当前笔记；同一天同一篇同一标题只建一次。

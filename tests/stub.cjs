@@ -44,7 +44,7 @@ class FakeEl {
   }
 }
 
-function loadApi({ mobile = false } = {}) {
+function loadApi({ mobile = false, language } = {}) {
   const originalLoad = Module._load;
   Module._load = function load(request, parent, isMain) {
     if (request === "obsidian") {
@@ -69,7 +69,9 @@ function loadApi({ mobile = false } = {}) {
       class Modal { constructor(app) { this.app = app; this.contentEl = new FakeEl("div"); } open() { this.onOpen?.(); } close() { this.onClose?.(); } }
       class TFile {}
       const Platform = { isMobile: mobile };
-      return { Plugin, ItemView, PluginSettingTab, Setting, Notice, Modal, TFile, Platform, setIcon() {} };
+      const api = { Plugin, ItemView, PluginSettingTab, Setting, Notice, Modal, TFile, Platform, setIcon() {} };
+      if (language) api.getLanguage = () => language;
+      return api;
     }
     return originalLoad.call(this, request, parent, isMain);
   };
