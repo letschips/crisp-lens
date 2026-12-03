@@ -15,11 +15,27 @@ test("Obsidian 为英文时，路由原因显示英文", () => {
   assert.equal(api.previewRoute("a.md", {}, null).reason, "Route contract missing");
 });
 
-test("Obsidian 为简体或繁体中文时，保持中文", () => {
-  for (const language of ["zh", "zh-TW"]) {
+test("Obsidian 为简体中文时显示简体", () => {
+  for (const language of ["zh", "zh-CN"]) {
     const api = loadApi({ language });
     assert.equal(api.previewRoute("a.md", {}, null).reason, "缺少路由契约");
   }
+});
+
+test("Obsidian 为繁体中文（zh-TW / zh-HK / zh-Hant-TW）时显示繁体", () => {
+  for (const language of ["zh-TW", "zh-HK", "zh-Hant-TW"]) {
+    const api = loadApi({ language });
+    assert.equal(api.previewRoute("a.md", {}, null).reason, "缺少路由契約");
+  }
+});
+
+test("读不到语言时显示简体；繁体转换表和源码一致且幂等", () => {
+  assert.equal(loadApi({}).previewRoute("a.md", {}, null).reason, "缺少路由契约");
+  const gen = require("../scripts/gen-hant.cjs");
+  assert.equal(gen.readTable().fp, gen.fingerprint(gen.readSources()));
+  const api = loadApi({ language: "zh-TW" });
+  for (const text of ["缺少路由契约", "加入任务", "文件夹"]) assert.equal(api.toHant(api.toHant(text)), api.toHant(text));
+  assert.equal(api.toHant("Crisp Lens"), "Crisp Lens");
 });
 
 test("其他语言（如日语）回落到英文", () => {

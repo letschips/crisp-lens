@@ -7,16 +7,45 @@
 const obsidian = require("obsidian");
 const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Modal, TFile, Platform, setIcon } = obsidian;
 
-// 界面语言跟随 Obsidian：中文（含繁体）显示中文，其他语言显示英文；读不到（测试）时用中文。
-const UI_ZH = (() => {
+// 界面语言跟随 Obsidian：简体中文、繁体中文显示对应的中文，其他语言显示英文；读不到（测试）时用简体中文。
+// 繁体：Obsidian 的繁體中文是 zh-TW；系统语言回退时还可能是 zh-HK / zh-Hant-*。
+const UI_LANGUAGE = (() => {
   try {
-    if (typeof obsidian.getLanguage === "function") return /^zh\b/i.test(obsidian.getLanguage() || "en");
-    return /^zh\b/i.test(window.localStorage.getItem("language") || "en");
+    if (typeof obsidian.getLanguage === "function") return String(obsidian.getLanguage() || "en");
+    return String(window.localStorage.getItem("language") || "en");
   } catch (_) {
-    return true;
+    return "zh";
   }
 })();
-const t = (zh, en) => (UI_ZH ? zh : en);
+const UI_ZH = /^zh\b/i.test(UI_LANGUAGE);
+const UI_HANT = UI_ZH && /^zh[-_](tw|hk|mo|hant)\b/i.test(UI_LANGUAGE);
+/* 繁体文案由简体文案转出来（OpenCC s2twp：台湾正体 + 台湾用语），表由 scripts/gen-hant.cjs 生成，只收源码里用到的字词。
+   分两段按最长匹配替换：s 简→繁，t 台湾用语。插值进来的内容（文件名、标签）也会被转，只影响显示；写进笔记和 Tempo 的内容不要经过它。 */
+const HANT_TABLE = /* crisp-hant:begin */{"fp":"33a7259e08279438","s":"与 與|个 個|为 爲|么 麼|什么 什麼|仅 僅|会 會|关 關|内 內|决 決|出的 出的|击 擊|则 則|动 動|参 參|参与 參與|号 號|后 後|启 啓|复 復|复制 複製|复核 複覈|对 對|开 開|引出 引出|归 歸|当 當|当前 當前|录 錄|扩 擴|据 據|断 斷|无 無|日志 日誌|显 顯|晋 晉|晋升 晉升|来 來|标 標|桌面 桌面|桥 橋|没 沒|点 點|目录 目錄|确 確|确定 確定|笔 筆|系统 系統|约 約|组 組|组合 組合|给 給|统 統|联 聯|范 範|补 補|规 規|规范 規範|记 記|设 設|证 證|证据 證據|识 識|请 請|败 敗|过 過|运 運|这 這|里 裏|链 鏈|问 問|面板 面板|页 頁|题 題|验 驗","t":"信息 資訊|刷新 重新整理|啓 啟|字段 欄位|對象 物件|打開 開啟|擴展 擴充套件|擴展名 副檔名|文件 檔案|爲 為|裏 裡|覈 核|設置 設定|運行 執行|面板 面板|點擊 點選"}/* crisp-hant:end */;
+let hantStages = null;
+function toHant(text) {
+  if (typeof text !== "string" || !/\p{Script=Han}/u.test(text)) return text;
+  if (!hantStages) {
+    hantStages = [HANT_TABLE.s, HANT_TABLE.t].map((packed) => {
+      const map = new Map();
+      for (const entry of String(packed || "").split("|")) { const [k, v] = entry.split(" "); if (k && v) map.set(k, v); }
+      return { map, max: Math.max(1, ...[...map.keys()].map((k) => k.length)) };
+    });
+  }
+  for (const { map, max } of hantStages) {
+    let out = "";
+    for (let i = 0; i < text.length;) {
+      let n = Math.min(max, text.length - i);
+      for (; n > 0 && !map.has(text.substr(i, n)); n--);
+      if (n) { out += map.get(text.substr(i, n)); i += n; } else { out += text[i]; i++; }
+    }
+    text = out;
+  }
+  return text;
+}
+/** 简体文案按界面语言出简体或繁体：不经过 t 的中文显示用它包一下。 */
+const zhText = (zh) => (UI_HANT ? toHant(zh) : zh);
+const t = (zh, en) => (UI_ZH ? zhText(zh) : en);
 
 let execFile = null;
 try {
@@ -701,6 +730,8 @@ class LensSettingTab extends PluginSettingTab {
 }
 
 module.exports = CrispLensPlugin;
+module.exports.toHant = toHant;
+module.exports.zhText = zhText;
 module.exports.parseContract = parseContract;
 module.exports.previewRoute = previewRoute;
 module.exports.fieldDomains = fieldDomains;
