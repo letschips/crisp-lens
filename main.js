@@ -478,6 +478,7 @@ class LensView extends ItemView {
 
 class CrispLensPlugin extends Plugin {
   async onload() {
+    this.unloaded = false;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) || {});
     this.contract = null;
     this.freshness = "missing";
@@ -504,12 +505,15 @@ class CrispLensPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(async () => {
       await this.reloadSnapshots();
+      if (this.unloaded) return;
       this.rebuildIndex();
       this.renderViews();
     });
   }
 
   onunload() {
+    this.unloaded = true;
+    this.snapshotRequest = null;
     window.clearTimeout(this.renderTimer);
     window.clearTimeout(this.indexTimer);
   }
@@ -569,14 +573,19 @@ class CrispLensPlugin extends Plugin {
   }
 
   async reloadSnapshots() {
-    this.contract = parseContract(await this.readJson(CONTRACT_PATH));
+    if (this.unloaded) return;
+    const request = this.snapshotRequest = Symbol();
+    const contract = parseContract(await this.readJson(CONTRACT_PATH));
+    if (this.snapshotRequest !== request) return;
     let fingerprint = null;
     try {
       if (await this.app.vault.adapter.exists(RULES_PATH)) fingerprint = await sha256Hex(await this.app.vault.adapter.read(RULES_PATH));
     } catch (_) {
       fingerprint = null;
     }
-    this.freshness = contractFreshness(this.contract, fingerprint);
+    if (this.snapshotRequest !== request) return;
+    this.contract = contract;
+    this.freshness = contractFreshness(contract, fingerprint);
     this.scheduleRender();
   }
 

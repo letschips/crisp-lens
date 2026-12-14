@@ -172,3 +172,38 @@ test("没有关联也没有被引用：不渲染关联区", () => {
   const root = render(fakePlugin({ file: questionFile, fm: { type: "question", status: "backlog", id: "QST-1" } }));
   assert.equal(root.find((el) => el.classes.has("crisp-lens-relations")), null);
 });
+
+test("并发刷新时较慢的旧契约不会覆盖最新结果", async () => {
+  const plugin = new api({ vault: { adapter: { exists: async () => false } } });
+  const reads = [];
+  let renders = 0;
+  plugin.readJson = () => new Promise(resolve => reads.push(resolve));
+  plugin.scheduleRender = () => { renders++; };
+  const older = plugin.reloadSnapshots();
+  const newer = plugin.reloadSnapshots();
+  reads[1](contract);
+  await newer;
+  reads[0](null);
+  await older;
+  assert.equal(plugin.freshness, "unknown");
+  assert.equal(plugin.contract, contract);
+  assert.equal(renders, 1);
+});
+
+test("卸载后延迟返回的快照不重建索引或启动渲染", async () => {
+  let ready, finish;
+  const on = () => ({});
+  const plugin = new api({
+    workspace: { on, onLayoutReady: cb => { ready = cb; } },
+    metadataCache: { on }, vault: { on, adapter: { exists: async () => false } },
+  });
+  let updates = 0;
+  plugin.rebuildIndex = plugin.renderViews = plugin.scheduleRender = () => { updates++; };
+  plugin.readJson = () => new Promise(resolve => { finish = resolve; });
+  await plugin.onload();
+  const loading = ready();
+  plugin.onunload();
+  finish(contract);
+  await loading;
+  assert.equal(updates, 0);
+});
