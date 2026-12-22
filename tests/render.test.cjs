@@ -207,3 +207,14 @@ test("卸载后延迟返回的快照不重建索引或启动渲染", async () =>
   await loading;
   assert.equal(updates, 0);
 });
+
+test("Windows 上说明暂不支持，而不是提示去桌面端", () => {
+  const real = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...real, value: "win32" });
+  try {
+    const root = render(fakePlugin({ file: questionFile, fm: { type: "question", status: "parked" }, desktop: false }));
+    const btn = root.find((el) => el.textContent === "交给 route fix 归位");
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.attrs["aria-label"], "归位暂不支持 Windows");
+  } finally { Object.defineProperty(process, "platform", real); }
+});

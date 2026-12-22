@@ -21,7 +21,7 @@ const UI_ZH = /^zh\b/i.test(UI_LANGUAGE);
 const UI_HANT = UI_ZH && /^zh[-_](tw|hk|mo|hant)\b/i.test(UI_LANGUAGE);
 /* 繁体文案由简体文案转出来（OpenCC s2twp：台湾正体 + 台湾用语），表由 scripts/gen-hant.cjs 生成，只收源码里用到的字词。
    分两段按最长匹配替换：s 简→繁，t 台湾用语。插值进来的内容（文件名、标签）也会被转，只影响显示；写进笔记和 Tempo 的内容不要经过它。 */
-const HANT_TABLE = /* crisp-hant:begin */{"fp":"33a7259e08279438","s":"与 與|个 個|为 爲|么 麼|什么 什麼|仅 僅|会 會|关 關|内 內|决 決|出的 出的|击 擊|则 則|动 動|参 參|参与 參與|号 號|后 後|启 啓|复 復|复制 複製|复核 複覈|对 對|开 開|引出 引出|归 歸|当 當|当前 當前|录 錄|扩 擴|据 據|断 斷|无 無|日志 日誌|显 顯|晋 晉|晋升 晉升|来 來|标 標|桌面 桌面|桥 橋|没 沒|点 點|目录 目錄|确 確|确定 確定|笔 筆|系统 系統|约 約|组 組|组合 組合|给 給|统 統|联 聯|范 範|补 補|规 規|规范 規範|记 記|设 設|证 證|证据 證據|识 識|请 請|败 敗|过 過|运 運|这 這|里 裏|链 鏈|问 問|面板 面板|页 頁|题 題|验 驗","t":"信息 資訊|刷新 重新整理|啓 啟|字段 欄位|對象 物件|打開 開啟|擴展 擴充套件|擴展名 副檔名|文件 檔案|爲 為|裏 裡|覈 核|設置 設定|運行 執行|面板 面板|點擊 點選"}/* crisp-hant:end */;
+const HANT_TABLE = /* crisp-hant:begin */{"fp":"eedba1bf4fe37768","s":"与 與|个 個|为 爲|么 麼|什么 什麼|仅 僅|会 會|关 關|内 內|决 決|出的 出的|击 擊|则 則|动 動|参 參|参与 參與|号 號|后 後|启 啓|复 復|复制 複製|复核 複覈|对 對|开 開|引出 引出|归 歸|当 當|当前 當前|录 錄|扩 擴|据 據|断 斷|无 無|日志 日誌|显 顯|晋 晉|晋升 晉升|暂 暫|来 來|标 標|桌面 桌面|桥 橋|没 沒|点 點|目录 目錄|确 確|确定 確定|笔 筆|系统 系統|约 約|组 組|组合 組合|给 給|统 統|联 聯|范 範|补 補|规 規|规范 規範|记 記|设 設|证 證|证据 證據|识 識|请 請|败 敗|过 過|运 運|这 這|里 裏|链 鏈|问 問|面板 面板|页 頁|题 題|验 驗","t":"信息 資訊|刷新 重新整理|啓 啟|字段 欄位|對象 物件|打開 開啟|擴展 擴充套件|擴展名 副檔名|支持 支援|文件 檔案|爲 為|裏 裡|覈 核|設置 設定|運行 執行|面板 面板|點擊 點選"}/* crisp-hant:end */;
 let hantStages = null;
 function toHant(text) {
   if (typeof text !== "string" || !/\p{Script=Han}/u.test(text)) return text;
@@ -285,6 +285,12 @@ async function sha256Hex(text) {
 
 /* ---------------- 视图 ---------------- */
 
+const isWindowsHost = () => typeof process !== "undefined" && process.platform === "win32";
+/* Windows 用户本来就在电脑上，不能提示「仅桌面端」。 */
+const cliUnavailableText = () => (isWindowsHost()
+  ? t("归位暂不支持 Windows", "Moving notes isn't supported on Windows yet")
+  : t("仅桌面端可运行 ANKS CLI", "The ANKS CLI runs on desktop only"));
+
 class TitleModal extends Modal {
   constructor(app, heading, placeholder, onSubmit) {
     super(app);
@@ -399,7 +405,7 @@ class LensView extends ItemView {
     }
     const btn = section.createEl("button", { cls: "crisp-lens-btn", text: t("交给 route fix 归位", "Move with route fix") });
     btn.disabled = !this.plugin.canRunAnks();
-    if (btn.disabled) btn.setAttribute("aria-label", t("仅桌面端可运行 ANKS CLI", "The ANKS CLI runs on desktop only"));
+    if (btn.disabled) btn.setAttribute("aria-label", cliUnavailableText());
     btn.addEventListener("click", () => this.plugin.routeFix());
   }
 
@@ -595,12 +601,11 @@ class CrispLensPlugin extends Plugin {
 
   canRunAnks() {
     const hasBasePath = Boolean(this.app.vault.adapter.getBasePath?.());
-    const isWindows = typeof process !== "undefined" && process.platform === "win32";
-    return !Platform.isMobile && typeof execFile === "function" && hasBasePath && !isWindows;
+    return !Platform.isMobile && typeof execFile === "function" && hasBasePath && !isWindowsHost();
   }
 
   runAnks(args) {
-    if (!this.canRunAnks()) return Promise.reject(new Error(t("仅桌面端可运行 ANKS CLI", "The ANKS CLI runs on desktop only")));
+    if (!this.canRunAnks()) return Promise.reject(new Error(cliUnavailableText()));
     const env = typeof process !== "undefined" ? process.env || {} : {};
     const PATH = ["/opt/homebrew/bin", "/usr/local/bin", env.HOME ? `${env.HOME}/.local/bin` : "", env.PATH].filter(Boolean).join(":");
     return new Promise((resolve, reject) => {
